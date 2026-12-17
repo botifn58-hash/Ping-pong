@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071e36">
+  <title>Ping Pong Strand</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #071e36;
+      color: #f7fbff;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      overflow-x: hidden;
+      background:
+        radial-gradient(ellipse at 50% 112%, rgba(32, 181, 190, .26), transparent 52%),
+        radial-gradient(ellipse at 50% -18%, rgba(41, 90, 139, .42), transparent 55%),
+        #071e36;
+    }
+
+    main {
+      width: min(100%, 1000px);
+      text-align: center;
+    }
+
+    .eyebrow {
+      margin: 0 0 7px;
+      color: #77e7de;
+      font-size: .73rem;
+      font-weight: 800;
+      letter-spacing: .24em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 0 0 18px;
+      font-size: clamp(1.6rem, 5vw, 2.45rem);
+      font-weight: 850;
+      letter-spacing: -.055em;
+    }
+
+    .game-frame {
+      position: relative;
+      overflow: hidden;
+      border: 1px solid rgba(195, 234, 255, .28);
+      border-radius: 20px;
+      background: #0c2940;
+      box-shadow: 0 28px 90px rgba(0, 0, 0, .42), 0 0 0 6px rgba(180, 230, 255, .035);
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 8 / 5;
+      touch-action: none;
+      outline: none;
+    }
+
+    canvas:focus-visible {
+      box-shadow: inset 0 0 0 3px #fff;
+    }
+
+    .hint {
+      margin: 14px 0 0;
+      color: #a9bed1;
+      font-size: .86rem;
+      line-height: 1.6;
+    }
+
+    .hint strong { color: #e7f6ff; }
+
+    @media (max-width: 600px) {
+      body { padding: 16px 10px; }
+      .game-frame { border-radius: 13px; }
+      .hint { font-size: .76rem; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="eyebrow">Sommer, Sonne, Matchball</p>
+    <h1>Ping Pong <span style="color:#77e7de">Strand</span></h1>
+    <div class="game-frame">
+      <canvas id="game" width="800" height="500" tabindex="0" role="application" aria-label="Ping Pong Strand. Bewege den Schläger mit Pfeiltasten oder W und S.">
+        Dein Browser unterstützt das Canvas-Element nicht.
+      </canvas>
+    </div>
+    <p class="hint"><strong>Steuerung:</strong> ↑ / ↓ oder W / S · Auf dem Handy den Schläger ziehen · <strong>Leertaste</strong> pausiert</p>
+  </main>
+
+  <script>
+    "use strict";
+
+    const canvas = document.querySelector("#game");
+    const ctx = canvas.getContext("2d");
+    const WIDTH = canvas.width;
+    const HEIGHT = canvas.height;
+    const WIN_SCORE = 10;
+
+    const paddle = { x: 34, y: 205, w: 13, h: 90, speed: 440 };
+    const opponent = { x: 753, y: 205, w: 13, h: 90, speed: 300 };
+    const ball = { x: WIDTH / 2, y: HEIGHT / 2, r: 8, vx: 340, vy: 150 };
+    const keys = new Set();
+    const pointer = { active: false, y: HEIGHT / 2 };
+
+    const palettes = [
+      { name: "Lagune", table: "#12a89f", edge: "#087f83", ball: "#fff5c7" },
+      { name: "Palme", table: "#4b9b66", edge: "#26744f", ball: "#ffda79" },
+      { name: "Koralle", table: "#d16d64", edge: "#a84d54", ball: "#f7fbff" }
+    ];
+
+    function readNumber(key) {
+      try {
+        const value = Number(localStorage.getItem(key));
+        return Number.isFinite(value) && value >= 0 ? value : 0;
+      } catch {
+        return 0;
+      }
+    }
+
+    function readPalette() {
+      try {
+        const saved = Number(localStorage.getItem("strand-palette"));
+        return Number.isInteger(saved) && saved >= 0 && saved < palettes.length ? saved : 0;
+      } catch {
+        return 0;
+      }
+    }
+
+    function save(key, value) {
+      try {
+        localStorage.setItem(key, String(value));
+      } catch {
+        // The game remains playable when browser storage is unavailable.
+      }
+    }
+
+    let wins = readNumber("wins");
+    let coins = readNumber("coins");
+    let paletteIndex = readPalette();
+    let state = "menu";
+    let score = 0;
+    let opponentScore = 0;
+    let rally = 0;
+    let lastTime = 0;
+    let serveDirection = 1;
+    let message = "";
+    let messageUntil = 0;
+
+    function trophy() {
+      if (wins >= 200) return "👑";
+      if (wins >= 150) return "✈️";
+      if (wins >= 100) return "🏄";
+      if (wins >= 50) return "🌴";
+      if (wins >= 10) return "🏆";
+      return "—";
+    }
+
+    function resetBall(direction = serveDirection) {
+      ball.x = WIDTH / 2;
+      ball.y = HEIGHT / 2;
+      ball.vx = 340 * direction;
+      ball.vy = (Math.random() * 240) - 120;
+      serveDirection = -direction;
+      rally = 0;
+    }
+
+    function startGame() {
+      score = 0;
+      opponentScore = 0;
+      paddle.y = (HEIGHT - paddle.h) / 2;
+      opponent.y = (HEIGHT - opponent.h) / 2;
+      serveDirection = Math.random() < 0.5 ? -1 : 1;
+      resetBall(serveDirection);
+      state = "playing";
+      canvas.focus();
+    }
+
+    function bounds(p) {
+      p.y = Math.max(12, Math.min(HEIGHT - p.h - 12, p.y));
+    }
+
+    function paddleHit(p, direction, previousX) {
+      const overlaps = ball.y + ball.r > p.y && ball.y - ball.r < p.y + p.h;
+      const crosses = direction < 0
+        ? previousX - ball.r >= p.x + p.w && ball.x - ball.r <= p.x + p.w
+        : previousX + ball.r <= p.x && ball.x + ball.r >= p.x;
+      return overlaps && crosses;
+    }
+
+    function bounceFrom(p, direction) {
+      const offset = (ball.y - (p.y + p.h / 2)) / (p.h / 2);
+      const speed = Math.min(620, Math.hypot(ball.vx, ball.vy) * 1.045);
+      const angle = offset * 0.92;
+      ball.vx = Math.cos(angle) * speed * direction;
+      ball.vy = Math.sin(angle) * speed;
+      ball.x = direction < 0 ? p.x + p.w + ball.r : p.x - ball.r;
+      rally++;
+    }
+
+    function update(dt, now) {
+      if (state !== "playing") return;
+
+      if (pointer.active) {
+        paddle.y = pointer.y - paddle.h / 2;
+      } else {
+        if (keys.has("ArrowUp") || keys.has("w") || keys.has("W")) paddle.y -= paddle.speed * dt;
+        if (keys.has("ArrowDown") || keys.has("s") || keys.has("S")) paddle.y += paddle.speed * dt;
+      }
+      bounds(paddle);
+
+      const target = ball.y - opponent.h / 2;
+      const difference = target - opponent.y;
+      opponent.y += Math.sign(difference) * Math.min(Math.abs(difference), opponent.speed * dt);
+      bounds(opponent);
+
+      const previousX = ball.x;
+      ball.x += ball.vx * dt;
+      ball.y += ball.vy * dt;
+
+      if (ball.y - ball.r <= 12) {
+        ball.y = 12 + ball.r;
+        ball.vy = Math.abs(ball.vy);
+      } else if (ball.y + ball.r >= HEIGHT - 12) {
+        ball.y = HEIGHT - 12 - ball.r;
+        ball.vy = -Math.abs(ball.vy);
+      }
+
+      if (ball.vx < 0 && paddleHit(paddle, -1, previousX)) bounceFrom(paddle, 1);
+      if (ball.vx > 0 && paddleHit(opponent, 1, previousX)) bounceFrom(opponent, -1);
+
+      if (ball.x + ball.r < 0) {
+        opponentScore++;
+        resetBall(1);
+      } else if (ball.x - ball.r > WIDTH) {
+        score++;
+        resetBall(-1);
+      }
+
+      if (score >= WIN_SCORE || opponentScore >= WIN_SCORE) {
+        state = "gameover";
+        if (score >= WIN_SCORE) {
+          wins++;
+          coins += 20;
+          save("wins", wins);
+          save("coins", coins);
+          message = "+20 Münzen";
+          messageUntil = now + 1800;
+        }
+      }
+    }
+
+    function roundedRect(x, y, w, h, radius, color) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, radius);
+      ctx.fill();
+    }
+
+    function drawBeach() {
+      const sky = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+      sky.addColorStop(0, "#83d7ed");
+      sky.addColorStop(.55, "#c6f0e8");
+      sky.addColorStop(.56, "#48bfc3");
+      sky.addColorStop(1, "#167e9e");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+      ctx.fillStyle = "rgba(255,255,255,.35)";
+      ctx.beginPath();
+      ctx.arc(675, 82, 43, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#fff1b3";
+      ctx.beginPath();
+      ctx.arc(675, 82, 34, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "rgba(255,255,255,.22)";
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.ellipse(135 + i * 190, 400 + (i % 2) * 35, 115, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,.24)";
+      ctx.shadowBlur = 24;
+      ctx.shadowOffsetY = 14;
+      roundedRect(87, 67, 626, 346, 21, "#e9c796");
+      ctx.restore();
+
+      const palette = palettes[paletteIndex];
+      roundedRect(100, 78, 600, 322, 15, palette.edge);
+      roundedRect(110, 88, 580, 302, 11, palette.table);
+
+      ctx.strokeStyle = "rgba(255,255,255,.64)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(126, 104, 548, 270);
+      ctx.beginPath();
+      ctx.moveTo(400, 104);
+      ctx.lineTo(400, 374);
+      ctx.moveTo(126, 239);
+      ctx.lineTo(674, 239);
+      ctx.stroke();
+      ctx.setLineDash([6, 8]);
+      ctx.strokeStyle = "rgba(255,255,255,.48)";
+      ctx.beginPath();
+      ctx.moveTo(400, 89);
+      ctx.lineTo(400, 389);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      roundedRect(393, 98, 14, 282, 5, "rgba(8,38,53,.28)");
+      roundedRect(394, 96, 12, 286, 4, "#f5f0d7");
+      for (let i = 0; i < 24; i++) {
+        ctx.fillStyle = i % 2 ? "#b9d1c9" : "#6e9a91";
+        ctx.fillRect(394, 98 + i * 11.7, 12, 2);
+      }
+    }
+
+    function drawPaddle(p, color) {
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,.24)";
+      ctx.shadowBlur = 9;
+      ctx.shadowOffsetY = 3;
+      roundedRect(p.x, p.y, p.w, p.h, 7, color);
+      ctx.restore();
+      ctx.fillStyle = "rgba(255,255,255,.42)";
+      ctx.fillRect(p.x + 3, p.y + 10, 2, p.h - 20);
+    }
+
+    function button(label, x, y, w, h, primary = false) {
+      roundedRect(x, y, w, h, 12, primary ? "#eaff7b" : "rgba(242,250,255,.14)");
+      ctx.fillStyle = primary ? "#183143" : "#f7fbff";
+      ctx.font = "700 17px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, x + w / 2, y + h / 2);
+      return { x, y, w, h, label };
+    }
+
+    function draw() {
+      drawBeach();
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+
+      roundedRect(24, 20, 190, 56, 13, "rgba(8,30,49,.55)");
+      ctx.fillStyle = "#f7fbff";
+      ctx.font = "700 14px system-ui, sans-serif";
+      ctx.fillText("SIEGE  " + wins + "  " + trophy(), 39, 43);
+      ctx.fillStyle = "#bfe5ee";
+      ctx.font = "600 13px system-ui, sans-serif";
+      ctx.fillText("MÜNZEN  " + coins, 39, 63);
+
+      roundedRect(310, 18, 180, 62, 16, "rgba(8,30,49,.64)");
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#fff";
+      ctx.font = "800 27px system-ui, sans-serif";
+      ctx.fillText(score + "   :   " + opponentScore, 400, 48);
+      ctx.fillStyle = "rgba(255,255,255,.7)";
+      ctx.font = "600 10px system-ui, sans-serif";
+      ctx.fillText("DU                         COMPUTER", 400, 68);
+
+      drawPaddle(paddle, "#fff1a8");
+      drawPaddle(opponent, "#ff796e");
+      ctx.save();
+      ctx.shadowColor = palettes[paletteIndex].ball;
+      ctx.shadowBlur = 19;
+      ctx.fillStyle = palettes[paletteIndex].ball;
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      if (state === "playing") {
+        button("Ⅱ", 744, 20, 42, 42);
+      } else if (state === "menu") {
+        drawOverlay("Bereit für eine Runde?", "Schlage den Computer und sammle Siege.", [
+          button("SPIEL STARTEN", 290, 292, 220, 52, true),
+          button("TISCHFARBE: " + palettes[paletteIndex].name.toUpperCase(), 253, 357, 294, 42)
+        ]);
+        ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(255,255,255,.8)";
+        ctx.font = "500 13px system-ui, sans-serif";
+        ctx.fillText("Erster bis 10 Punkte gewinnt · Ein Sieg bringt 20 Münzen", 400, 423);
+      } else if (state === "paused") {
+        drawOverlay("Pause", "Bereit, wenn du es bist.", [
+          button("WEITERSPIELEN", 290, 292, 220, 52, true),
+          button("ZUM MENÜ", 323, 357, 154, 42)
+        ]);
+      } else if (state === "gameover") {
+        const won = score >= WIN_SCORE;
+        drawOverlay(won ? "Sieg am Strand!" : "Gutes Match!", won ? "Du hast den Computer geschlagen." : "Der Computer war diesmal schneller.", [
+          button("NOCH EINE RUNDE", 280, 310, 240, 52, true),
+          button("ZUM MENÜ", 323, 374, 154, 42)
+        ]);
+        if (won && performance.now() < messageUntil) {
+          ctx.textAlign = "center";
+          ctx.fillStyle = "#eaff7b";
+          ctx.font = "800 16px system-ui, sans-serif";
+          ctx.fillText(message, 400, 290);
+        }
+      }
+    }
+
+    function drawOverlay(title, subtitle, buttons) {
+      ctx.fillStyle = "rgba(5,22,38,.68)";
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      roundedRect(205, 143, 390, 310, 24, "rgba(14,43,61,.96)");
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#f8fbff";
+      ctx.font = "800 28px system-ui, sans-serif";
+      ctx.fillText(title, 400, 205);
+      ctx.fillStyle = "#b8d0dd";
+      ctx.font = "500 14px system-ui, sans-serif";
+      ctx.fillText(subtitle, 400, 234);
+      buttons.forEach(b => button(b.label, b.x, b.y, b.w, b.h, b.label.includes("START") || b.label.includes("WEITER") || b.label.includes("RUNDE")));
+    }
+
+    function getButtons() {
+      if (state === "playing") return [{ x: 744, y: 20, w: 42, h: 42, action: () => { state = "paused"; } }];
+      if (state === "menu") return [
+        { x: 290, y: 292, w: 220, h: 52, action: startGame },
+        { x: 253, y: 357, w: 294, h: 42, action: () => {
+          paletteIndex = (paletteIndex + 1) % palettes.length;
+          save("strand-palette", paletteIndex);
+        } }
+      ];
+      if (state === "paused") return [
+        { x: 290, y: 292, w: 220, h: 52, action: () => { state = "playing"; } },
+        { x: 323, y: 357, w: 154, h: 42, action: () => { state = "menu"; } }
+      ];
+      if (state === "gameover") return [
+        { x: 280, y: 310, w: 240, h: 52, action: startGame },
+        { x: 323, y: 374, w: 154, h: 42, action: () => { state = "menu"; } }
+      ];
+      return [];
+    }
+
+    function canvasPoint(event) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: (event.clientX - rect.left) * WIDTH / rect.width,
+        y: (event.clientY - rect.top) * HEIGHT / rect.height
+      };
+    }
+
+    canvas.addEventListener("pointerdown", event => {
+      const point = canvasPoint(event);
+      const hit = getButtons().find(b => point.x >= b.x && point.x <= b.x + b.w && point.y >= b.y && point.y <= b.y + b.h);
+      if (hit) {
+        hit.action();
+        draw();
+        return;
+      }
+      if (state === "menu" || state === "gameover") return;
+      canvas.setPointerCapture(event.pointerId);
+      pointer.active = true;
+      pointer.y = point.y;
+      if (state === "playing" && point.x < WIDTH * .7) paddle.y = point.y - paddle.h / 2;
+    });
+
+    canvas.addEventListener("pointermove", event => {
+      if (!pointer.active) return;
+      pointer.y = canvasPoint(event).y;
+    });
+
+    function releasePointer() {
+      pointer.active = false;
+    }
+    canvas.addEventListener("pointerup", releasePointer);
+    canvas.addEventListener("pointercancel", releasePointer);
+
+    window.addEventListener("keydown", event => {
+      if (["ArrowUp", "ArrowDown", " "].includes(event.key)) event.preventDefault();
+      keys.add(event.key);
+      if (event.key === " " && !event.repeat) {
+        if (state === "playing") state = "paused";
+        else if (state === "paused") state = "playing";
+      }
+      if (event.key === "Enter" && (state === "menu" || state === "gameover")) startGame();
+    });
+
+    window.addEventListener("keyup", event => keys.delete(event.key));
+    window.addEventListener("blur", () => keys.clear());
+
+    function frame(now) {
+      const dt = lastTime ? Math.min((now - lastTime) / 1000, 1 / 30) : 0;
+      lastTime = now;
+      update(dt, now);
+      draw();
+      requestAnimationFrame(frame);
+    }
+
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>
